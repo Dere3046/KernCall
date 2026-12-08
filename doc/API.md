@@ -93,6 +93,9 @@ struct sc_cfg {
 	unsigned int ncmds;
 	bool replay_enable;
 	unsigned long replay_ttl_ms;
+	int (*patch_write)(void *addr, unsigned long val, void *priv);
+	void *patch_priv;
+	const struct hk_write *write;
 	u64 (*replay_sid)(const struct pt_regs *regs, void *priv);
 	/* tracepoint dispatcher (CONFIG_KERNSC_TP) */
 	bool tp_enable;
@@ -215,12 +218,14 @@ use it to watch or adjust registers of unhooked syscalls.
 
 **int sc_tp_register(int nr, sc_tp_hook_fn fn)**
 
-route syscall nr to fn. -EINVAL for bad nr or NULL fn. -EEXIST when
-nr is already hooked. no table write happens.
+route syscall nr to fn. -EINVAL for bad nr, NULL fn, or a non-returning
+syscall (`__NR_exit`, `__NR_exit_group`); use `tp_on_enter` to observe
+those syscalls. -EEXIST when nr is already hooked. no table write happens.
 
 **void sc_tp_unregister(int nr)**
 
-stop routing nr. silent for unhooked nr.
+stop routing nr asynchronously without sleeping. in-flight hooks are
+drained by `sc_exit`. silent for unhooked nr.
 
 **bool sc_tp_hooked(int nr)**
 
@@ -261,19 +266,24 @@ passes through.
 
 **teardown**
 
-sc_exit unregisters the tracepoint, then resolves `tracepoint_srcu`
-and calls `synchronize_srcu` to wait out in-flight probes before
-freeing module memory. on kernels where those symbols are trimmed
-by CONFIG_TRIM_UNUSED_KSYMS it falls back to `synchronize_rcu`.
+sc_exit unregisters the tracepoint, then calls
+`synchronize_rcu_tasks_trace` when available for faultable tracepoints
+(6.13+, including 6.18). it then resolves `tracepoint_srcu` and calls
+`synchronize_srcu` to wait out in-flight probes; if those symbols are
+trimmed by CONFIG_TRIM_UNUSED_KSYMS, it falls back to `synchronize_rcu`.
+a Tasks RCU grace period drains redirected tasks before the dispatcher
+slot is restored, and active dispatcher calls are drained before
+freeing module memory.
 
 ## Write path
 
 `sc_patch` writes the table through a function the consumer supplies:
-`sc_cfg.patch_write`, with `sc_cfg.patch_priv` handed back to it. NULL keeps the
-library default, `hk_patch_write`, which is the path `hk_init` was configured
-with, so a consumer that supplies nothing gets whatever it chose for HooKern.
+`sc_cfg.patch_write`, with `sc_cfg.patch_priv` handed back to it. a NULL
+`patch_write` uses `sc_cfg.write` (`const struct hk_write *`) when set.
+with both `patch_write` and `write` NULL, it uses `hk_write_poke`, which maps
+through the kernel fixmap slot and verifies the write.
 
-A consumer that wants another path, a fallback, or a test before the write
+a consumer that wants another path, a fallback, or a test before the write
 supplies its own:
 
 ```c
@@ -289,8 +299,8 @@ static int my_write(void *addr, unsigned long val, void *priv)
 struct sc_cfg cfg = { ... .patch_write = my_write };
 ```
 
-The library keeps no policy of its own about this and no state beyond the two
-pointers.
+the library keeps no policy of its own about this and no state beyond the
+configured pointers.
 
 ## Slot discovery
 
@@ -301,14 +311,15 @@ selection order, first hit wins:
 2. `layout->find_slot`: layout library probe
 3. library default find_slot_scan: resolve `sys_call_table`
    and `__arm64_sys_ni_syscall` (plus `.cfi_jt`), then scan
-   `sys_call_table[0..511]` with the safe read and match the first
+   `sys_call_table[0..__NR_syscalls-1]` with the safe read and match the first
    ni entry. the internal default is a static function; the
    exported wrapper `sc_find_slot_scan` is only built under
    CONFIG_KERNSC_DISCOVER
 
 this is a consumer choice, not a fallback chain: nothing fails
 over, an unset find_slot simply means the default is used. the
-default is runtime based, no compile-time assumptions.
+default uses `__NR_syscalls` for the runtime syscall table size across
+5.10..6.18.
 
 ## Dispatch contract
 
@@ -553,7 +564,8 @@ address of `sys_call_table`, 0 when not resolved.
 
 **unsigned long sc_entry(unsigned long nr)**
 
-value of table entry nr via the safe read, 0 on failure.
+value of table entry nr via the safe read, 0 on failure or nr >=
+`__NR_syscalls`.
 
 **int sc_find_slot_scan(void)**
 
@@ -569,18 +581,21 @@ covers every syscall modification use case.
 **int sc_patch(unsigned long nr, unsigned long handler, unsigned long *orig_out)**
 
 replace any syscall slot with handler. reads and returns the
-original entry in orig_out. -EINVAL for nr >= 512. -ENODATA when
-the table is not resolved. -EFAULT when the original entry cannot
-be read. -EEXIST when the slot is already patched. -ENOSPC when
-the patch table (16 slots) is full. the channel itself is patched
-this way internally. the write goes through HooKern, which parks
-the other cores with stop_machine, so this and `sc_unpatch` are
-process context only and a write that failed is returned instead
+original entry in orig_out. -EINVAL for nr >= `__NR_syscalls` or
+handler == 0. -ENODATA when the table is not resolved. -EFAULT when
+the original entry cannot be read. -EEXIST when the slot is already
+patched. -ENOSPC when the patch table (16 slots) is full. the channel
+itself is patched this way internally. the write goes through HooKern,
+which parks the other cores with stop_machine, so this and `sc_unpatch`
+are process context only and a write that failed is returned instead
 of being ignored.
 
 **void sc_unpatch(unsigned long nr)**
 
-restore the original entry. silent when nr is not patched.
+restore the original entry. silent when nr is not patched or is owned by
+the channel or tracepoint dispatcher. `sc_exit`
+waits for a Tasks RCU grace period; consumers whose raw `sc_patch`
+handler can sleep must drain in-flight calls before unloading.
 
 ## Socket protocol family (sc_sock)
 
