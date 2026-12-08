@@ -136,11 +136,8 @@ struct sc_cfg {
 	bool replay_enable;
 	unsigned long replay_ttl_ms;
 	/*
-	 * how the syscall table is written, supplied by the consumer. NULL keeps
-	 * the library default, which is hk_patch_write, the path hk_init was
-	 * configured with. a consumer that wants another path, a fallback, or a
-	 * test before the write passes its own function here, and the library
-	 * then keeps no opinion about it
+	 * syscall table write callback. NULL falls back to sc_cfg.write when
+	 * set, and otherwise hk_write_poke.
 	 */
 	int (*patch_write)(void *addr, unsigned long val, void *priv);
 	void *patch_priv;
@@ -240,6 +237,11 @@ typedef long (*sc_redir_fn)(const struct pt_regs *regs);
 
 /* arm the redirect, -EEXIST when nr or the entry it points at is already taken */
 int sc_redir(unsigned long nr, sc_redir_fn fn, unsigned long *orig_out);
+/*
+ * remove the redirect and wait a Tasks RCU grace period. consumers whose
+ * replacement can sleep in sc_redir_orig must drain in-flight calls before
+ * module unload
+ */
 void sc_unredir(unsigned long nr);
 bool sc_redir_hooked(unsigned long nr);
 /* clear the marker of the redirect of nr, called by fn once per call */
