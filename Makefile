@@ -1,7 +1,11 @@
 obj-m := kerncall.o
 
 kerncall-y := src/main.o lib/sc.o lib/sc_slide.o \
-	deps/KallRecon/lib/core.o deps/KallRecon/lib/slide.o deps/KallRecon/lib/anchor.o \
+	deps/KallRecon/lib/core.o deps/KallRecon/lib/access.o \
+	deps/KallRecon/lib/discover.o deps/KallRecon/lib/symbol.o \
+	deps/KallRecon/lib/slide.o deps/KallRecon/lib/fastboot.o \
+	deps/KallRecon/lib/hint.o deps/KallRecon/lib/variant.o \
+	deps/KallRecon/lib/anchor.o \
 	deps/HooKern/lib/hk.o deps/HooKern/lib/hk_ksym.o \
 	deps/HooKern/lib/hk_patch.o deps/HooKern/lib/hk_flush.o \
 	deps/HooKern/lib/hk_ptr.o deps/HooKern/lib/hk_inline.o \
