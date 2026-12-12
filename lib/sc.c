@@ -153,10 +153,12 @@ static int sc_patch_write(void *addr, unsigned long val)
 {
 	const struct sc_cfg *cfg = READ_ONCE(g_cfg);
 
-	if (g_patch_write)
+	if (g_patch_write) {
 		return g_patch_write(addr, val, g_patch_priv);
-	if (cfg && cfg->write)
+	}
+	if (cfg && cfg->write) {
 		return hk_write_run(addr, &val, sizeof(val), cfg->write);
+	}
 	return hk_write_poke(addr, &val, sizeof(val));
 }
 
@@ -187,8 +189,9 @@ static bool sc_perm_allowed(unsigned int perm, const struct pt_regs *regs,
 {
 	const struct sc_cfg *cfg = READ_ONCE(g_cfg);
 
-	if (!cfg)
+	if (!cfg) {
 		return false;
+	}
 	switch (perm) {
 	case SC_PERM_ROOT:
 		return sc_is_root();
@@ -198,8 +201,9 @@ static bool sc_perm_allowed(unsigned int perm, const struct pt_regs *regs,
 		return sc_is_root() ||
 		       (cfg->is_manager && cfg->is_manager());
 	case SC_PERM_SU:
-		if (cfg->is_manager && cfg->is_manager())
+		if (cfg->is_manager && cfg->is_manager()) {
 			return true;
+		}
 		return cfg->is_allow_uid &&
 		       cfg->is_allow_uid(current_uid().val);
 	case SC_PERM_DOMAIN:
@@ -216,10 +220,12 @@ static bool sc_perm_allowed(unsigned int perm, const struct pt_regs *regs,
 
 static u64 sc_ttl_expire_ns(u64 now, unsigned long ttl_ms)
 {
-	if (!ttl_ms)
+	if (!ttl_ms) {
 		return 0;
-	if ((u64)ttl_ms > (U64_MAX - now) / SC_MSEC_NS)
+	}
+	if ((u64)ttl_ms > (U64_MAX - now) / SC_MSEC_NS) {
 		return U64_MAX;
+	}
 	return now + (u64)ttl_ms * SC_MSEC_NS;
 }
 
@@ -268,8 +274,9 @@ int sc_fd_perm_grant(struct file *file, unsigned int perms,
 	g_fd_perms[free_slot].perms = perms;
 	g_fd_perms[free_slot].expire_ns = expire_ns;
 	spin_unlock_irqrestore(&g_fd_perm_lock, flags);
-	if (drop)
+	if (drop) {
 		fput(drop);
+	}
 	return 0;
 }
 
@@ -314,8 +321,9 @@ static void sc_fd_perm_take(int idx, struct file *file)
 	}
 	spin_unlock_irqrestore(&g_fd_perm_lock, flags);
 
-	if (drop)
+	if (drop) {
 		fput(drop);
+	}
 }
 
 void sc_fd_perm_clear(struct file *file)
@@ -334,14 +342,17 @@ static unsigned int sc_fd_perms_at(const struct pt_regs *regs,
 	struct file *file;
 	unsigned int perms;
 
-	if (!arg || arg > SC_ARG_MAX)
+	if (!arg || arg > SC_ARG_MAX) {
 		return 0;
-	if (regs->regs[arg] > INT_MAX)
+	}
+	if (regs->regs[arg] > INT_MAX) {
 		return 0;
+	}
 	/* fget is used instead of fdget, struct fd is opaque since 6.12 */
 	file = fget((unsigned int)regs->regs[arg]);
-	if (!file)
+	if (!file) {
 		return 0;
+	}
 	perms = sc_fd_perm_get(file);
 	fput(file);
 	return perms;
@@ -351,10 +362,12 @@ static u64 sc_replay_sid(const struct pt_regs *regs)
 {
 	const struct sc_cfg *cfg = READ_ONCE(g_cfg);
 
-	if (!cfg)
+	if (!cfg) {
 		return 0;
-	if (cfg->replay_sid)
+	}
+	if (cfg->replay_sid) {
 		return cfg->replay_sid(regs, cfg->priv);
+	}
 	return (u64)task_tgid_nr(current);
 }
 
@@ -367,10 +380,12 @@ int sc_replay_open(u64 sid, u64 nonce)
 	int slot = -1;
 	int i;
 
-	if (!nonce)
+	if (!nonce) {
 		return -EINVAL;
-	if (!cfg)
+	}
+	if (!cfg) {
 		return -ENODEV;
+	}
 
 	now = ktime_get_ns();
 	expire_ns = sc_ttl_expire_ns(now, cfg->replay_ttl_ms);
@@ -468,7 +483,7 @@ static long sc_cmd_hello(const struct pt_regs *regs, void *priv)
 static u64 sc_nonce_next(void)
 {
 	u64 seq = (u64)atomic64_inc_return(&g_nonce_seq);
-	u64 n = (ktime_get_ns() * 0x9E3779B97F4A7C15ULL) ^ (seq << 17) ^
+	u64 n = (ktime_get_ns() * SC_NONCE_MULT) ^ (seq << 17) ^
 		((u64)task_tgid_nr(current) << 33);
 
 	return n ? n : 1;
@@ -481,12 +496,14 @@ static long sc_cmd_session(const struct pt_regs *regs, void *priv)
 	u64 sid;
 	u64 nonce;
 
-	if (!cfg || !cfg->replay_enable)
+	if (!cfg || !cfg->replay_enable) {
 		return -ENOSYS;
+	}
 	sid = sc_replay_sid(regs);
 	nonce = sc_nonce_next();
-	if (!out || copy_to_user(out, &nonce, sizeof(nonce)))
+	if (!out || copy_to_user(out, &nonce, sizeof(nonce))) {
 		return -EFAULT;
+	}
 	return sc_replay_open(sid, nonce);
 }
 
@@ -530,14 +547,16 @@ static const struct sc_cmd *sc_cmd_lookup(const struct sc_cfg *cfg,
 	BUILD_BUG_ON(SC_CMD_BATCH - SC_CMD_SESSION != 1);
 	BUILD_BUG_ON(ARRAY_SIZE(sc_builtin_cmds) !=
 		     SC_CMD_BATCH - SC_CMD_HELLO + 1);
-	if (cmd >= SC_CMD_HELLO && cmd <= SC_CMD_BATCH)
+	if (cmd >= SC_CMD_HELLO && cmd <= SC_CMD_BATCH) {
 		return &sc_builtin_cmds[cmd - SC_CMD_HELLO];
+	}
 
 	cmds = cfg->cmds;
 	ncmds = cfg->ncmds;
 	for (i = 0; cmds && i < ncmds; i++) {
-		if (cmds[i].cmd == cmd)
+		if (cmds[i].cmd == cmd) {
 			return &cmds[i];
+		}
 	}
 	return NULL;
 }
@@ -556,10 +575,12 @@ static long sc_cmd_call(const struct sc_cmd *ent, const struct pt_regs *regs)
 {
 	const struct sc_cfg *cfg = READ_ONCE(g_cfg);
 
-	if (!cfg)
+	if (!cfg) {
 		return -ENODEV;
-	if (!ent->handler)
+	}
+	if (!ent->handler) {
 		return -ENOSYS;
+	}
 	return ent->handler(regs, cfg->priv);
 }
 
@@ -575,22 +596,27 @@ static long sc_cmd_dispatch(const struct pt_regs *regs, unsigned long cmd,
 	unsigned int fd_perms;
 	int ret;
 
-	if (!cfg)
+	if (!cfg) {
 		return -ENODEV;
+	}
 	ent = sc_cmd_lookup(cfg, cmd);
 	if (!ent) {
-		if (!sc_is_root())
+		if (!sc_is_root()) {
 			return -EPERM;
-		if (cfg->dispatch)
+		}
+		if (cfg->dispatch) {
 			return cfg->dispatch((long)cmd, regs, cfg->priv);
+		}
 		return -ENOSYS;
 	}
 
 	/* a batch inside a batch multiplies the fan out and the stack use */
-	if (nested && ent->cmd == SC_CMD_BATCH)
+	if (nested && ent->cmd == SC_CMD_BATCH) {
 		return -EINVAL;
-	if (ent->perm >= SC_PERM_MAX)
+	}
+	if (ent->perm >= SC_PERM_MAX) {
 		return -EPERM;
+	}
 
 	if (sc_cmd_fast(ent)) {
 		if (!sc_perm_allowed(ent->perm, regs, ent))
@@ -631,40 +657,50 @@ long sc_batch_run(const struct pt_regs *regs)
 	unsigned long k;
 	long done = 0;
 
-	if (!regs)
+	if (!regs) {
 		return -EINVAL;
-	if (!READ_ONCE(g_cfg))
+	}
+	if (!READ_ONCE(g_cfg)) {
 		return -ENODEV;
+	}
 	ubatch = (struct sc_batch __user *)regs->regs[SC_ARG_BATCH];
-	if (!ubatch)
+	if (!ubatch) {
 		return -EINVAL;
-	if (get_user(count, &ubatch->count))
+	}
+	if (get_user(count, &ubatch->count)) {
 		return -EFAULT;
-	if (!count || count > SC_BATCH_MAX)
+	}
+	if (!count || count > SC_BATCH_MAX) {
 		return -EINVAL;
+	}
 	if (copy_from_user(batch.entry, &ubatch->entry[0],
-			   count * sizeof(struct sc_batch_entry)))
+			   count * sizeof(struct sc_batch_entry))) {
 		return -EFAULT;
+	}
 
 	/* only the key and arguments are meaningful for an entry */
 	memset(&scratch, 0, sizeof(scratch));
 	scratch.regs[SC_ARG_KEY] = regs->regs[SC_ARG_KEY];
 
 	for (i = 0; i < count; i++) {
-		if (fatal_signal_pending(current))
+		if (fatal_signal_pending(current)) {
 			break;
+		}
 		scratch.regs[SC_ARG_CMD] = (unsigned long)batch.entry[i].cmd;
-		for (k = 0; k < SC_BATCH_ARGS; k++)
+		for (k = 0; k < SC_BATCH_ARGS; k++) {
 			scratch.regs[SC_ARG_ARG0 + k] = batch.entry[i].arg[k];
+		}
 		batch.ret[i] = sc_cmd_dispatch(&scratch, batch.entry[i].cmd,
 					       true);
 		done++;
 	}
-	for (; i < count; i++)
+	for (; i < count; i++) {
 		batch.ret[i] = -EINTR;
+	}
 
-	if (copy_to_user(&ubatch->ret[0], batch.ret, count * sizeof(long)))
+	if (copy_to_user(&ubatch->ret[0], batch.ret, count * sizeof(long))) {
 		return -EFAULT;
+	}
 	return done;
 }
 
@@ -679,8 +715,9 @@ static long sc_handler(const struct pt_regs *regs)
 	atomic_inc(&g_sc_active);
 	/* count calls before checking for teardown */
 	smp_mb__after_atomic();
-	if (unlikely(READ_ONCE(g_sc_closing)) || !smp_load_acquire(&g_cfg))
+	if (unlikely(READ_ONCE(g_sc_closing)) || !smp_load_acquire(&g_cfg)) {
 		goto out;
+	}
 
 	key_len = READ_ONCE(g_key_len);
 	key_ptr = (const char __user *)regs->regs[SC_ARG_KEY];
@@ -698,8 +735,9 @@ static long sc_handler(const struct pt_regs *regs)
 			      false);
 out:
 	if (atomic_dec_and_test(&g_sc_active) &&
-	    unlikely(READ_ONCE(g_sc_closing)))
+	    unlikely(READ_ONCE(g_sc_closing))) {
 		wake_up_all(&g_sc_wq);
+	}
 	return ret;
 }
 
@@ -708,19 +746,21 @@ static bool sc_slot_busy_locked(unsigned long nr)
 	int i;
 
 	for (i = 0; i < SC_PATCH_MAX; i++) {
-		if (g_patches[i].used && g_patches[i].nr == nr)
+		if (g_patches[i].used && g_patches[i].nr == nr) {
 			return true;
+		}
 	}
 #ifdef CONFIG_KERNSC_REDIR
 	for (i = 0; i < SC_REDIR_MAX; i++) {
-		if (g_redirs[i].used && g_redirs[i].nr == nr)
+		if (g_redirs[i].used && g_redirs[i].nr == nr) {
 			return true;
+		}
 	}
 #endif
 	return false;
 }
 
-static int find_slot_scan(void)
+static int sc_scan_free_slot(int skip_nr)
 {
 	unsigned long *sct;
 	unsigned long v;
@@ -729,13 +769,16 @@ static int find_slot_scan(void)
 
 	mutex_lock(&g_patch_lock);
 	sct = READ_ONCE(sys_call_table);
-	if (!sct)
+	if (!sct) {
 		goto out;
+	}
 	for (i = 0; i < __NR_syscalls; i++) {
-		if (sc_slot_busy_locked(i))
+		if (i == skip_nr || sc_slot_busy_locked(i)) {
 			continue;
-		if (sc_safe_read(&v, &sct[i], sizeof(v)))
+		}
+		if (sc_safe_read(&v, &sct[i], sizeof(v))) {
 			continue;
+		}
 		if (v == g_ni_addr || (g_ni_cfi && v == g_ni_cfi)) {
 			slot = i;
 			break;
@@ -746,12 +789,19 @@ out:
 	return slot;
 }
 
+static int find_slot_scan(void)
+{
+	return sc_scan_free_slot(-1);
+}
+
 static int find_slot_inner(void)
 {
-	if (g_cfg->find_slot)
+	if (g_cfg->find_slot) {
 		return g_cfg->find_slot();
-	if (g_layout && g_layout->find_slot)
+	}
+	if (g_layout && g_layout->find_slot) {
 		return g_layout->find_slot();
+	}
 	return find_slot_scan();
 }
 
@@ -766,10 +816,12 @@ unsigned long sc_entry(unsigned long nr)
 	unsigned long *sct = READ_ONCE(sys_call_table);
 	unsigned long val;
 
-	if (!sct || nr >= __NR_syscalls)
+	if (!sct || nr >= __NR_syscalls) {
 		return 0;
-	if (sc_safe_read(&val, &sct[nr], sizeof(val)))
+	}
+	if (sc_safe_read(&val, &sct[nr], sizeof(val))) {
 		return 0;
+	}
 	return val;
 }
 
@@ -788,8 +840,9 @@ static int patch_slot_internal(unsigned long nr, unsigned long handler,
 	int ret;
 	int i;
 
-	if (nr >= __NR_syscalls || !handler)
+	if (nr >= __NR_syscalls || !handler) {
 		return -EINVAL;
+	}
 	mutex_lock(&g_patch_lock);
 	if (g_patch_closing ||
 	    (!allow_init && atomic_read(&g_sc_state) != SC_STATE_READY)) {
@@ -798,14 +851,17 @@ static int patch_slot_internal(unsigned long nr, unsigned long handler,
 	}
 	sct = READ_ONCE(sys_call_table);
 	ret = -ENODATA;
-	if (!sct)
+	if (!sct) {
 		goto out;
+	}
 	ret = -EFAULT;
-	if (sc_safe_read(&orig, &sct[nr], sizeof(orig)))
+	if (sc_safe_read(&orig, &sct[nr], sizeof(orig))) {
 		goto out;
+	}
 	ret = -EEXIST;
-	if (sc_slot_busy_locked(nr))
+	if (sc_slot_busy_locked(nr)) {
 		goto out;
+	}
 	for (i = 0; i < SC_PATCH_MAX; i++) {
 		if (!g_patches[i].used) {
 			free_idx = i;
@@ -813,16 +869,19 @@ static int patch_slot_internal(unsigned long nr, unsigned long handler,
 		}
 	}
 	ret = -ENOSPC;
-	if (free_idx < 0)
+	if (free_idx < 0) {
 		goto out;
+	}
 	ret = sc_patch_write(&sct[nr], handler);
-	if (ret)
+	if (ret) {
 		goto out;
+	}
 	g_patches[free_idx].nr = nr;
 	g_patches[free_idx].orig = orig;
 	g_patches[free_idx].used = true;
-	if (orig_out)
+	if (orig_out) {
 		*orig_out = orig;
+	}
 out:
 	mutex_unlock(&g_patch_lock);
 	return ret;
@@ -838,17 +897,20 @@ static int unpatch_slot_internal(unsigned long nr, bool internal)
 	mutex_lock(&g_patch_lock);
 	if (!internal) {
 		slot = READ_ONCE(g_slot);
-		if (slot >= 0 && nr == (unsigned long)slot)
+		if (slot >= 0 && nr == (unsigned long)slot) {
 			goto out;
+		}
 #ifdef CONFIG_KERNSC_TP
 		slot = READ_ONCE(g_tp_slot);
-		if (slot >= 0 && nr == (unsigned long)slot)
+		if (slot >= 0 && nr == (unsigned long)slot) {
 			goto out;
+		}
 #endif
 	}
 	sct = READ_ONCE(sys_call_table);
-	if (!sct)
+	if (!sct) {
 		goto out;
+	}
 	for (i = 0; i < SC_PATCH_MAX; i++) {
 		if (g_patches[i].used && g_patches[i].nr == nr) {
 			ret = sc_patch_write(&sct[nr], g_patches[i].orig);
@@ -875,8 +937,9 @@ static unsigned int sc_patches_pending(void)
 
 	mutex_lock(&g_patch_lock);
 	for (i = 0; i < SC_PATCH_MAX; i++) {
-		if (g_patches[i].used)
+		if (g_patches[i].used) {
 			pending++;
+		}
 	}
 	mutex_unlock(&g_patch_lock);
 	return pending;
@@ -890,8 +953,9 @@ static unsigned int sc_redirs_pending(void)
 
 	mutex_lock(&g_patch_lock);
 	for (i = 0; i < SC_REDIR_MAX; i++) {
-		if (g_redirs[i].used)
+		if (g_redirs[i].used) {
 			pending++;
+		}
 	}
 	mutex_unlock(&g_patch_lock);
 	return pending;
@@ -928,14 +992,18 @@ static __nocfi noinline long sc_call_entry(unsigned long nr,
 	unsigned long orig;
 	syscall_fn_t fn;
 
-	if (nr >= __NR_syscalls)
+	if (nr >= __NR_syscalls) {
 		return -EINVAL;
-	if (!sct)
+	}
+	if (!sct) {
 		return -ENODATA;
-	if (sc_safe_read(&orig, &sct[nr], sizeof(orig)))
+	}
+	if (sc_safe_read(&orig, &sct[nr], sizeof(orig))) {
 		return -EFAULT;
-	if (!orig)
+	}
+	if (!orig) {
 		return -ENODATA;
+	}
 	fn = (syscall_fn_t)orig;
 	return fn(regs);
 }
@@ -947,12 +1015,14 @@ static struct sc_redir_slot *redir_find(unsigned long nr)
 	int i;
 
 	for (i = 0; i < SC_REDIR_MAX; i++) {
-		if (!READ_ONCE(g_redirs[i].used))
+		if (!READ_ONCE(g_redirs[i].used)) {
 			continue;
+		}
 		/* pair with the slot publication */
 		smp_rmb();
-		if (READ_ONCE(g_redirs[i].nr) == nr)
+		if (READ_ONCE(g_redirs[i].nr) == nr) {
 			return &g_redirs[i];
+		}
 	}
 	return NULL;
 }
@@ -972,34 +1042,42 @@ int sc_redir(unsigned long nr, sc_redir_fn fn, unsigned long *orig_out)
 	}
 	sct = READ_ONCE(sys_call_table);
 	ret = -ENODATA;
-	if (!sct)
+	if (!sct) {
 		goto out;
+	}
 	ret = -EINVAL;
-	if (!fn || nr >= __NR_syscalls)
+	if (!fn || nr >= __NR_syscalls) {
 		goto out;
+	}
 	ret = -EFAULT;
-	if (sc_safe_read(&handler, &sct[nr], sizeof(handler)))
+	if (sc_safe_read(&handler, &sct[nr], sizeof(handler))) {
 		goto out;
+	}
 	ret = -ENODATA;
-	if (!handler)
+	if (!handler) {
 		goto out;
+	}
 	ret = -EEXIST;
-	if (sc_slot_busy_locked(nr))
+	if (sc_slot_busy_locked(nr)) {
 		goto out;
+	}
 
 	for (i = 0; i < SC_REDIR_MAX; i++) {
 		if (!g_redirs[i].used) {
-			if (!slot)
+			if (!slot) {
 				slot = &g_redirs[i];
+			}
 			continue;
 		}
 		/* entries sharing one handler take only one redirect */
-		if (g_redirs[i].handler == handler)
+		if (g_redirs[i].handler == handler) {
 			goto out;
+		}
 	}
 	ret = -ENOSPC;
-	if (!slot)
+	if (!slot) {
 		goto out;
+	}
 
 	memset(&slot->redir, 0, sizeof(slot->redir));
 	slot->fn = fn;
@@ -1016,8 +1094,9 @@ int sc_redir(unsigned long nr, sc_redir_fn fn, unsigned long *orig_out)
 		slot->handler = 0;
 		goto out;
 	}
-	if (orig_out)
+	if (orig_out) {
 		*orig_out = handler;
+	}
 	pr_info("[kerncall] redirect nr=%lu handler=0x%lx\n", nr, handler);
 out:
 	mutex_unlock(&g_patch_lock);
@@ -1031,8 +1110,9 @@ void sc_unredir(unsigned long nr)
 
 	mutex_lock(&g_patch_lock);
 	slot = redir_find(nr);
-	if (!slot)
+	if (!slot) {
 		goto out;
+	}
 
 	ret = hk_redir_remove(&slot->redir);
 	if (ret) {
@@ -1056,8 +1136,9 @@ void sc_redir_leave(unsigned long nr)
 {
 	struct sc_redir_slot *slot = redir_find(nr);
 
-	if (slot && READ_ONCE(slot->redir.live))
+	if (slot && READ_ONCE(slot->redir.live)) {
 		hk_redir_leave(&slot->redir);
+	}
 }
 
 long sc_redir_orig(unsigned long nr, const struct pt_regs *regs)
@@ -1096,28 +1177,7 @@ static unsigned long g_tp_stub;
 
 static int find_slot_for_tp(void)
 {
-	unsigned long *sct;
-	unsigned long v;
-	int slot = -1;
-	int i;
-
-	mutex_lock(&g_patch_lock);
-	sct = READ_ONCE(sys_call_table);
-	if (!sct)
-		goto out;
-	for (i = 0; i < __NR_syscalls; i++) {
-		if (i == g_slot || sc_slot_busy_locked(i))
-			continue;
-		if (sc_safe_read(&v, &sct[i], sizeof(v)))
-			continue;
-		if (v == g_ni_addr || (g_ni_cfi && v == g_ni_cfi)) {
-			slot = i;
-			break;
-		}
-	}
-out:
-	mutex_unlock(&g_patch_lock);
-	return slot;
+	return sc_scan_free_slot(READ_ONCE(g_slot));
 }
 
 /*
@@ -1131,17 +1191,20 @@ static int tp_probe_count_of(struct tracepoint *tp)
 	int count = 0;
 	int i;
 
-	if (!tp)
+	if (!tp) {
 		return 0;
+	}
 
 	/* no resolver call here, this also runs from kretprobe context */
 	rcu_read_lock();
 	funcs = rcu_dereference_raw(tp->funcs);
 	for (i = 0; funcs && i < SC_TP_PROBE_MAX; i++) {
-		if (sc_safe_read(&fn, &funcs[i].func, sizeof(fn)) || !fn)
+		if (sc_safe_read(&fn, &funcs[i].func, sizeof(fn)) || !fn) {
 			break;
-		if ((unsigned long)fn == g_tp_stub)
+		}
+		if ((unsigned long)fn == g_tp_stub) {
 			continue;
+		}
 		count++;
 	}
 	rcu_read_unlock();
@@ -1156,8 +1219,9 @@ static int tp_probe_count(void)
 static bool tp_foreign_now(void)
 {
 	if (tp_probe_count() > 1 ||
-	    tp_probe_count_of(READ_ONCE(g_tp_sys_exit)) > 0)
+	    tp_probe_count_of(READ_ONCE(g_tp_sys_exit)) > 0) {
 		WRITE_ONCE(g_tp_foreign, true);
+	}
 	return READ_ONCE(g_tp_foreign);
 }
 
@@ -1165,25 +1229,29 @@ static bool tp_tier_match(struct task_struct *p)
 {
 	const struct sc_cfg *cfg = READ_ONCE(g_cfg);
 
-	if (!cfg)
+	if (!cfg) {
 		return false;
-	if (!g_tp_tier_cb)
+	}
+	if (!g_tp_tier_cb) {
 		return true;
+	}
 	return (g_tp_tier_cb(p, cfg->priv) & g_tp_tier_mask) != 0;
 }
 
 static void tp_mark_proc(struct task_struct *p, bool on, bool all)
 {
-	if (on && !all)
+	if (on && !all) {
 		on = tp_tier_match(p);
+	}
 	if (g_tp_mark_cb) {
 		g_tp_mark_cb(p, on);
 		return;
 	}
-	if (on)
+	if (on) {
 		set_tsk_thread_flag(p, TIF_SYSCALL_TRACEPOINT);
-	else
+	} else {
 		clear_tsk_thread_flag(p, TIF_SYSCALL_TRACEPOINT);
+	}
 }
 
 static void tp_mark_processes(bool on)
@@ -1198,8 +1266,9 @@ static void tp_mark_processes(bool on)
 		return;
 	}
 	rcu_read_lock();
-	for_each_process_thread(p, t)
+	for_each_process_thread(p, t) {
 		tp_mark_proc(t, on, all);
+	}
 	rcu_read_unlock();
 }
 
@@ -1209,14 +1278,17 @@ static void tp_mark_processes(bool on)
  */
 static void tp_check_foreign(void)
 {
-	if (!g_tp_tier_cb || READ_ONCE(g_tp_foreign))
+	if (!g_tp_tier_cb || READ_ONCE(g_tp_foreign)) {
 		return;
+	}
 	if ((this_cpu_inc_return(g_tp_tier_check) & SC_TIER_CHECK_MASK) !=
-	    SC_TIER_CHECK_MASK)
+	    SC_TIER_CHECK_MASK) {
 		return;
+	}
 	if (tp_probe_count() <= 1 &&
-	    tp_probe_count_of(READ_ONCE(g_tp_sys_exit)) == 0)
+	    tp_probe_count_of(READ_ONCE(g_tp_sys_exit)) == 0) {
 		return;
+	}
 	WRITE_ONCE(g_tp_foreign, true);
 	tp_mark_processes(true);
 }
@@ -1226,8 +1298,9 @@ static int tp_regfunc_probe(struct kretprobe_instance *ri, struct pt_regs *regs)
 	unsigned long flags;
 
 	spin_lock_irqsave(&g_tp_reg_lock, flags);
-	if (g_tp_reg_count >= 1)
+	if (g_tp_reg_count >= 1) {
 		g_tp_foreign = true;
+	}
 	g_tp_reg_count++;
 	spin_unlock_irqrestore(&g_tp_reg_lock, flags);
 
@@ -1241,11 +1314,13 @@ static int tp_unregfunc_probe(struct kretprobe_instance *ri, struct pt_regs *reg
 	bool left;
 
 	spin_lock_irqsave(&g_tp_reg_lock, flags);
-	if (g_tp_reg_count > 0)
+	if (g_tp_reg_count > 0) {
 		g_tp_reg_count--;
+	}
 	left = g_tp_reg_count > 0;
-	if (!left)
+	if (!left) {
 		g_tp_foreign = false;
+	}
 	spin_unlock_irqrestore(&g_tp_reg_lock, flags);
 
 	tp_mark_processes(left);
@@ -1269,25 +1344,29 @@ static long sc_tp_dispatcher(const struct pt_regs *regs)
 	/* count calls before checking for teardown */
 	smp_mb__after_atomic();
 	slot = READ_ONCE(g_tp_slot);
-	if (!regs || slot < 0 || regs->syscallno != slot)
+	if (!regs || slot < 0 || regs->syscallno != slot) {
 		goto out;
+	}
 
 	orig_nr = (int)TP_ORIG_NR(regs);
-	if ((unsigned int)orig_nr >= __NR_syscalls || orig_nr == slot)
+	if ((unsigned int)orig_nr >= __NR_syscalls || orig_nr == slot) {
 		goto out;
+	}
 
 	((struct pt_regs *)regs)->syscallno = orig_nr;
 	((struct pt_regs *)regs)->regs[8] = orig_nr;
 
 	fn = READ_ONCE(g_tp_stopping) ? NULL : READ_ONCE(sc_tp_hooks[orig_nr]);
-	if (fn)
+	if (fn) {
 		ret = fn(orig_nr, regs);
-	else
+	} else {
 		ret = sc_call_entry((unsigned long)orig_nr, regs);
+	}
 out:
 	if (atomic_dec_and_test(&g_tp_active) &&
-	    unlikely(READ_ONCE(g_tp_stopping)))
+	    unlikely(READ_ONCE(g_tp_stopping))) {
 		wake_up_all(&g_tp_wq);
+	}
 	return ret;
 }
 
@@ -1296,23 +1375,29 @@ static void sc_tp_sys_enter(void *data, struct pt_regs *regs, long id)
 	void (*on_enter)(int id, struct pt_regs *regs);
 	int slot = READ_ONCE(g_tp_slot);
 
-	if (!regs || (unsigned long)id >= __NR_syscalls)
+	if (!regs || (unsigned long)id >= __NR_syscalls) {
 		return;
-	if (unlikely(is_compat_task()))
+	}
+	if (unlikely(is_compat_task())) {
 		return;
-	if (slot < 0 || READ_ONCE(g_tp_stopping))
+	}
+	if (slot < 0 || READ_ONCE(g_tp_stopping)) {
 		return;
+	}
 
 	tp_check_foreign();
 
 	on_enter = READ_ONCE(g_tp_on_enter);
-	if (on_enter)
+	if (on_enter) {
 		on_enter(id, regs);
+	}
 
-	if (id == slot)
+	if (id == slot) {
 		return;
-	if (!READ_ONCE(sc_tp_hooks[id]))
+	}
+	if (!READ_ONCE(sc_tp_hooks[id])) {
 		return;
+	}
 
 	regs->regs[8] = id;
 	regs->syscallno = slot;
@@ -1323,20 +1408,24 @@ int sc_tp_register(int nr, sc_tp_hook_fn fn)
 	unsigned long flags;
 	int ret = 0;
 
-	if (nr < 0 || nr >= __NR_syscalls)
+	if (nr < 0 || nr >= __NR_syscalls) {
 		return -EINVAL;
-	if (nr == __NR_exit || nr == __NR_exit_group)
+	}
+	if (nr == __NR_exit || nr == __NR_exit_group) {
 		return -EINVAL;
-	if (!fn)
+	}
+	if (!fn) {
 		return -EINVAL;
+	}
 	spin_lock_irqsave(&g_tp_hook_lock, flags);
 	if (READ_ONCE(g_tp_stopping) || READ_ONCE(g_tp_slot) < 0 ||
-	    atomic_read(&g_sc_state) != SC_STATE_READY)
+	    atomic_read(&g_sc_state) != SC_STATE_READY) {
 		ret = -ENODEV;
-	else if (READ_ONCE(sc_tp_hooks[nr]))
+	} else if (READ_ONCE(sc_tp_hooks[nr])) {
 		ret = -EEXIST;
-	else
+	} else {
 		WRITE_ONCE(sc_tp_hooks[nr], fn);
+	}
 	spin_unlock_irqrestore(&g_tp_hook_lock, flags);
 	return ret;
 }
@@ -1345,8 +1434,9 @@ void sc_tp_unregister(int nr)
 {
 	unsigned long flags;
 
-	if (nr < 0 || nr >= __NR_syscalls)
+	if (nr < 0 || nr >= __NR_syscalls) {
 		return;
+	}
 	spin_lock_irqsave(&g_tp_hook_lock, flags);
 	WRITE_ONCE(sc_tp_hooks[nr], NULL);
 	spin_unlock_irqrestore(&g_tp_hook_lock, flags);
@@ -1354,15 +1444,17 @@ void sc_tp_unregister(int nr)
 
 bool sc_tp_hooked(int nr)
 {
-	if (nr < 0 || nr >= __NR_syscalls)
+	if (nr < 0 || nr >= __NR_syscalls) {
 		return false;
+	}
 	return READ_ONCE(sc_tp_hooks[nr]) != NULL;
 }
 
 long __nocfi noinline sc_tp_orig(int nr, const struct pt_regs *regs)
 {
-	if (nr < 0)
+	if (nr < 0) {
 		return -EINVAL;
+	}
 	return sc_call_entry((unsigned long)nr, regs);
 }
 
@@ -1375,8 +1467,9 @@ int sc_tp_reg_count(void)
 {
 	int count = tp_probe_count();
 
-	if (count > 0)
+	if (count > 0) {
 		return count;
+	}
 	return READ_ONCE(g_tp_reg_count);
 }
 
@@ -1394,21 +1487,22 @@ static int tp_setup(void)
 	g_tp_tier_cb = g_cfg->tp_tier_cb;
 	g_tp_tier_mask = g_cfg->tp_tier_mask ? g_cfg->tp_tier_mask : SC_TP_TIER_ALL;
 	spin_lock_irqsave(&g_tp_hook_lock, flags);
-	for (i = 0; i < __NR_syscalls; i++)
+	for (i = 0; i < __NR_syscalls; i++) {
 		WRITE_ONCE(sc_tp_hooks[i], NULL);
+	}
 	spin_unlock_irqrestore(&g_tp_hook_lock, flags);
 	WRITE_ONCE(g_tp_stopping, false);
 	WRITE_ONCE(g_tp_foreign, false);
 	WRITE_ONCE(g_tp_reg_count, 0);
 	g_tp_registered = false;
-	for_each_possible_cpu(i)
+	for_each_possible_cpu(i) {
 		per_cpu(g_tp_tier_check, i) = 0;
+	}
 
 	tp = (struct tracepoint *)resolve("__tracepoint_sys_enter");
 	if (!tp) {
 		pr_warn("[kerncall] __tracepoint_sys_enter not found\n");
-		ret = -ENODATA;
-		goto fail;
+		return -ENODATA;
 	}
 	WRITE_ONCE(g_tp_sys_enter, tp);
 	WRITE_ONCE(g_tp_sys_exit,
@@ -1422,14 +1516,13 @@ static int tp_setup(void)
 	slot = find_slot_for_tp();
 	if (slot < 0) {
 		pr_warn("[kerncall] no free slot for tp dispatcher\n");
-		ret = -EBUSY;
-		goto fail;
+		return -EBUSY;
 	}
 	ret = patch_slot_internal(slot, (unsigned long)sc_tp_dispatcher, NULL,
 				  true);
 	if (ret) {
 		pr_warn("[kerncall] tp dispatcher patch failed\n");
-		goto fail;
+		return ret;
 	}
 	WRITE_ONCE(g_tp_slot, slot);
 
@@ -1439,19 +1532,22 @@ static int tp_setup(void)
 	 * tracepoint had a user before us
 	 */
 	if (hk_kretprobe_install(&g_tp_reg_probe, "syscall_regfunc",
-				 tp_regfunc_probe))
+				 tp_regfunc_probe)) {
 		pr_warn("[kerncall] syscall_regfunc kretprobe unavailable\n");
+	}
 	if (hk_kretprobe_install(&g_tp_unreg_probe, "syscall_unregfunc",
-				 tp_unregfunc_probe))
+				 tp_unregfunc_probe)) {
 		pr_warn("[kerncall] syscall_unregfunc kretprobe unavailable\n");
+	}
 
-	if (static_key_enabled(&tp->key))
+	if (static_key_enabled(&tp->key)) {
 		WRITE_ONCE(g_tp_foreign, true);
+	}
 
 	ret = tracepoint_probe_register(tp, sc_tp_sys_enter, NULL);
 	if (ret) {
 		pr_warn("[kerncall] tracepoint register failed %d\n", ret);
-		goto fail;
+		return ret;
 	}
 	g_tp_registered = true;
 
@@ -1459,9 +1555,6 @@ static int tp_setup(void)
 	pr_info("[kerncall] tp dispatcher slot=%d users=%d\n", g_tp_slot,
 		sc_tp_reg_count());
 	return 0;
-
-fail:
-	return ret;
 }
 
 static __nocfi noinline bool call_srcu_sync(struct srcu_struct *sp)
@@ -1469,8 +1562,9 @@ static __nocfi noinline bool call_srcu_sync(struct srcu_struct *sp)
 	srcu_sync_fn sync;
 
 	sync = (srcu_sync_fn)resolve("synchronize_srcu");
-	if (!sync)
+	if (!sync) {
 		return false;
+	}
 	sync(sp);
 	return true;
 }
@@ -1480,8 +1574,9 @@ static __nocfi noinline bool call_tasks_trace_sync(void)
 	tasks_trace_sync_fn sync;
 
 	sync = (tasks_trace_sync_fn)resolve("synchronize_rcu_tasks_trace");
-	if (!sync)
+	if (!sync) {
 		return false;
+	}
 	sync();
 	return true;
 }
@@ -1492,8 +1587,9 @@ static void tp_sync_probes(void)
 
 	call_tasks_trace_sync();
 	sp = (struct srcu_struct *)resolve("tracepoint_srcu");
-	if (sp && call_srcu_sync(sp))
+	if (sp && call_srcu_sync(sp)) {
 		return;
+	}
 	/* tracepoint_srcu trimmed by TRIM_UNUSED_KSYMS on some builds */
 	synchronize_rcu();
 }
@@ -1519,27 +1615,31 @@ static bool tp_teardown(void)
 		tracepoint_probe_unregister(tp, sc_tp_sys_enter, NULL);
 		if (!foreign &&
 		    (tp_probe_count_of(tp) > 0 ||
-		     tp_probe_count_of(READ_ONCE(g_tp_sys_exit)) > 0))
+		     tp_probe_count_of(READ_ONCE(g_tp_sys_exit)) > 0)) {
 			foreign = true;
+		}
 		tp_sync_probes();
 		g_tp_registered = false;
 	}
 	WRITE_ONCE(g_tp_sys_enter, NULL);
 	spin_lock_irqsave(&g_tp_hook_lock, flags);
-	for (i = 0; i < __NR_syscalls; i++)
+	for (i = 0; i < __NR_syscalls; i++) {
 		WRITE_ONCE(sc_tp_hooks[i], NULL);
+	}
 	spin_unlock_irqrestore(&g_tp_hook_lock, flags);
 	/* another tracepoint user still owns the process marks */
-	if (registered && !foreign)
+	if (registered && !foreign) {
 		tp_mark_processes(false);
+	}
 
 	slot = READ_ONCE(g_tp_slot);
 	if (slot >= 0) {
 		/* drain redirected tasks before restoring the slot */
 		sc_sync_exit();
 		ret = unpatch_slot_internal(slot, true);
-		if (ret < 0)
+		if (ret < 0) {
 			return false;
+		}
 		sc_sync_exit();
 		wait_event(g_tp_wq, atomic_read(&g_tp_active) == 0);
 		sc_sync_exit();
@@ -1554,8 +1654,9 @@ static bool tp_teardown(void)
 	WRITE_ONCE(g_tp_reg_count, 0);
 	WRITE_ONCE(g_tp_foreign, false);
 	g_tp_registered = false;
-	for_each_possible_cpu(i)
+	for_each_possible_cpu(i) {
 		per_cpu(g_tp_tier_check, i) = 0;
+	}
 	g_tp_stub = 0;
 	WRITE_ONCE(g_tp_stopping, false);
 	return true;
@@ -1580,8 +1681,9 @@ static void sc_teardown_slots(bool teardown_tp)
 		bool any_unpatched = false;
 
 #ifdef CONFIG_KERNSC_TP
-		if (teardown_tp)
+		if (teardown_tp) {
 			tp_clean = tp_teardown();
+		}
 #endif
 		if (READ_ONCE(g_slot) >= 0) {
 			WRITE_ONCE(g_sc_closing, true);
@@ -1600,35 +1702,57 @@ static void sc_teardown_slots(bool teardown_tp)
 			used = g_patches[i].used;
 			nr = g_patches[i].nr;
 			mutex_unlock(&g_patch_lock);
-			if (!used || nr == (unsigned long)READ_ONCE(g_slot))
+			if (!used || nr == (unsigned long)READ_ONCE(g_slot)) {
 				continue;
+			}
 #ifdef CONFIG_KERNSC_TP
-			if (nr == (unsigned long)READ_ONCE(g_tp_slot))
+			if (nr == (unsigned long)READ_ONCE(g_tp_slot)) {
 				continue;
+			}
 #endif
-			if (unpatch_slot_internal(nr, true) > 0)
+			if (unpatch_slot_internal(nr, true) > 0) {
 				any_unpatched = true;
+			}
 		}
-		if (any_unpatched)
+		if (any_unpatched) {
 			sc_sync_exit();
+		}
 #ifdef CONFIG_KERNSC_REDIR
 		for (i = 0; i < SC_REDIR_MAX; i++) {
 			mutex_lock(&g_patch_lock);
 			used = g_redirs[i].used;
 			nr = g_redirs[i].nr;
 			mutex_unlock(&g_patch_lock);
-			if (used)
+			if (used) {
 				sc_unredir(nr);
+			}
 		}
 #endif
 		patches_left = sc_patches_pending();
 		redirs_left = sc_redirs_pending();
-		if (!patches_left && !redirs_left && tp_clean)
+		if (!patches_left && !redirs_left && tp_clean) {
 			break;
+		}
 		pr_err("[kerncall] teardown blocked: %u patch(es), %u redirect(s) still live\n",
 		       patches_left, redirs_left);
 		ssleep(1);
 	}
+}
+
+static void sc_reset_state(void)
+{
+	WRITE_ONCE(g_slot, -1);
+	memset(g_key, 0, sizeof(g_key));
+	g_key_len = 0;
+	g_patch_write = NULL;
+	g_patch_priv = NULL;
+	WRITE_ONCE(sys_call_table, NULL);
+	g_ni_addr = 0;
+	g_ni_cfi = 0;
+	g_layout = NULL;
+	WRITE_ONCE(g_cfg, NULL);
+	WRITE_ONCE(g_sc_closing, false);
+	atomic_set_release(&g_sc_state, SC_STATE_IDLE);
 }
 
 int sc_init(const struct sc_cfg *cfg)
@@ -1639,18 +1763,21 @@ int sc_init(const struct sc_cfg *cfg)
 	int slot;
 	int ret;
 
-	if (!cfg)
+	if (!cfg) {
 		return -EINVAL;
+	}
 	if (!cfg->layout || !cfg->layout->resolve) {
 		pr_warn("[kerncall] no layout resolver\n");
 		return -EINVAL;
 	}
 	key_len = strnlen(cfg->key, SC_KEY_MAX);
-	if (!key_len || key_len >= SC_KEY_MAX)
+	if (!key_len || key_len >= SC_KEY_MAX) {
 		return -EINVAL;
+	}
 	if (atomic_cmpxchg(&g_sc_state, SC_STATE_IDLE, SC_STATE_INIT) !=
-	    SC_STATE_IDLE)
+	    SC_STATE_IDLE) {
 		return -EALREADY;
+	}
 
 	mutex_lock(&g_patch_lock);
 	g_patch_closing = false;
@@ -1666,17 +1793,21 @@ int sc_init(const struct sc_cfg *cfg)
 
 	/* warn about invalid grades and entries that miss the fast path */
 	for (i = 0; cfg->cmds && i < cfg->ncmds; i++) {
-		if (cfg->cmds[i].perm >= SC_PERM_MAX)
+		if (cfg->cmds[i].perm >= SC_PERM_MAX) {
 			pr_warn("[kerncall] cmd 0x%lx has invalid perm %u\n",
 				cfg->cmds[i].cmd, cfg->cmds[i].perm);
-		if (!cfg->cmds[i].read_only)
+		}
+		if (!cfg->cmds[i].read_only) {
 			continue;
-		if (!cfg->cmds[i].no_replay)
+		}
+		if (!cfg->cmds[i].no_replay) {
 			pr_warn("[kerncall] cmd 0x%lx is read only without no_replay, it stays on the slow path\n",
 				cfg->cmds[i].cmd);
-		if (cfg->cmds[i].fd_arg)
+		}
+		if (cfg->cmds[i].fd_arg) {
 			pr_warn("[kerncall] cmd 0x%lx is read only and takes an fd, it stays on the slow path\n",
 				cfg->cmds[i].cmd);
+		}
 	}
 
 	ret = sc_hk_init();
@@ -1740,18 +1871,7 @@ int sc_init(const struct sc_cfg *cfg)
 
 fail:
 	sc_teardown_slots(tp_started);
-	WRITE_ONCE(g_slot, -1);
-	WRITE_ONCE(sys_call_table, NULL);
-	g_ni_addr = 0;
-	g_ni_cfi = 0;
-	g_patch_write = NULL;
-	g_patch_priv = NULL;
-	memset(g_key, 0, sizeof(g_key));
-	g_key_len = 0;
-	g_layout = NULL;
-	WRITE_ONCE(g_cfg, NULL);
-	WRITE_ONCE(g_sc_closing, false);
-	atomic_set_release(&g_sc_state, SC_STATE_IDLE);
+	sc_reset_state();
 	return ret;
 }
 
@@ -1762,33 +1882,22 @@ void sc_exit(void)
 	int i;
 
 	state = atomic_cmpxchg(&g_sc_state, SC_STATE_READY, SC_STATE_EXIT);
-	if (state != SC_STATE_READY) {
-		if (state != SC_STATE_IDLE)
-			return;
-		goto clear_perms;
+	if (state == SC_STATE_READY) {
+		sc_teardown_slots(true);
+	} else if (state != SC_STATE_IDLE) {
+		return;
 	}
 
-	sc_teardown_slots(true);
-clear_perms:
-	for (i = 0; i < SC_FD_PERM_MAX; i++)
+	for (i = 0; i < SC_FD_PERM_MAX; i++) {
 		sc_fd_perm_take(i, NULL);
+	}
 	spin_lock_irqsave(&g_replay_lock, flags);
 	memset(g_sessions, 0, sizeof(g_sessions));
 	spin_unlock_irqrestore(&g_replay_lock, flags);
-	if (state == SC_STATE_IDLE)
+	if (state == SC_STATE_IDLE) {
 		return;
-	WRITE_ONCE(g_slot, -1);
-	memset(g_key, 0, sizeof(g_key));
-	g_key_len = 0;
-	g_patch_write = NULL;
-	g_patch_priv = NULL;
-	WRITE_ONCE(sys_call_table, NULL);
-	g_ni_addr = 0;
-	g_ni_cfi = 0;
-	g_layout = NULL;
-	WRITE_ONCE(g_cfg, NULL);
-	WRITE_ONCE(g_sc_closing, false);
-	atomic_set_release(&g_sc_state, SC_STATE_IDLE);
+	}
+	sc_reset_state();
 	pr_info("[kerncall] syscall channel closed\n");
 }
 

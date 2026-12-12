@@ -24,8 +24,6 @@
 
 #include "sc_sock.h"
 
-#define SC_SOCK_QUEUE_MAX 1024
-
 struct sc_sock {
 	struct sock sk;
 	struct list_head list;
@@ -130,8 +128,9 @@ static int sc_sock_create(struct net *net, struct socket *sock, int protocol,
 
 err_user:
 	if (atomic_dec_and_test(&sc_sock_users) &&
-	    unlikely(READ_ONCE(sc_sock_exiting)))
+	    unlikely(READ_ONCE(sc_sock_exiting))) {
 		sc_sock_maybe_unreg_proto();
+	}
 	return ret;
 }
 
@@ -158,16 +157,18 @@ static int sc_sock_release(struct socket *sock)
 	sock_orphan(sk);
 	sock_put(sk);
 	if (atomic_dec_and_test(&sc_sock_users) &&
-	    unlikely(READ_ONCE(sc_sock_exiting)))
+	    unlikely(READ_ONCE(sc_sock_exiting))) {
 		sc_sock_maybe_unreg_proto();
+	}
 	module_put(THIS_MODULE);
 	return 0;
 }
 
 static void sc_sock_enqueue_locked(struct sock *sk, struct sk_buff *skb)
 {
-	while (skb_queue_len(&sk->sk_receive_queue) >= SC_SOCK_QUEUE_MAX)
+	while (skb_queue_len(&sk->sk_receive_queue) >= SC_SOCK_QUEUE_MAX) {
 		kfree_skb(skb_dequeue(&sk->sk_receive_queue));
+	}
 	skb_queue_tail(&sk->sk_receive_queue, skb);
 	sk->sk_data_ready(sk);
 }
@@ -178,12 +179,15 @@ int sc_sock_send_event_to(const void *data, size_t len, struct socket *sock)
 	struct sk_buff *skb;
 	unsigned long flags;
 
-	if (READ_ONCE(sc_sock_family_nr) < 0)
+	if (READ_ONCE(sc_sock_family_nr) < 0) {
 		return -ENODEV;
-	if (!data || !len || len > SC_SOCK_EVENT_MAX)
+	}
+	if (!data || !len || len > SC_SOCK_EVENT_MAX) {
 		return -EINVAL;
-	if (!sock)
+	}
+	if (!sock) {
 		return -EINVAL;
+	}
 
 	skb = alloc_skb(len, GFP_ATOMIC);
 	if (!skb)
@@ -211,12 +215,15 @@ int sc_sock_send_event(const void *data, size_t len)
 	unsigned long flags;
 	int ret = 0;
 
-	if (READ_ONCE(sc_sock_family_nr) < 0)
+	if (READ_ONCE(sc_sock_family_nr) < 0) {
 		return -ENODEV;
-	if (!data || !len || len > SC_SOCK_EVENT_MAX)
+	}
+	if (!data || !len || len > SC_SOCK_EVENT_MAX) {
 		return -EINVAL;
-	if (atomic_read(&sc_sock_nr) == 0)
+	}
+	if (atomic_read(&sc_sock_nr) == 0) {
 		return 0;
+	}
 
 	skb = alloc_skb(len, GFP_ATOMIC);
 	if (!skb)
@@ -239,8 +246,9 @@ int sc_sock_send_event(const void *data, size_t len)
 	}
 	spin_unlock_irqrestore(&sc_sock_lock, flags);
 
-	if (skb)
+	if (skb) {
 		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -252,8 +260,9 @@ static int sc_sock_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	size_t copied;
 	int ret;
 
-	if (!sk)
+	if (!sk) {
 		return -EINVAL;
+	}
 
 	skb = skb_dequeue(&sk->sk_receive_queue);
 	if (!skb) {
@@ -268,8 +277,9 @@ static int sc_sock_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	}
 
 	copied = min_t(size_t, len, skb->len);
-	if (copied < skb->len)
+	if (copied < skb->len) {
 		msg->msg_flags |= MSG_TRUNC;
+	}
 	ret = skb_copy_datagram_msg(skb, 0, msg, copied);
 	if (ret == 0)
 		ret = (flags & MSG_TRUNC) ? skb->len : copied;
@@ -312,10 +322,12 @@ static int sc_sock_getsockopt(struct socket *sock, int level, int optname,
 
 	if (get_user(len, optlen))
 		return -EFAULT;
-	if (len < 0 || (unsigned int)len < sizeof(val))
+	if (len < 0 || (unsigned int)len < sizeof(val)) {
 		return -EINVAL;
-	if (copy_to_user(optval, &val, sizeof(val)))
+	}
+	if (copy_to_user(optval, &val, sizeof(val))) {
 		return -EFAULT;
+	}
 	return put_user((int)sizeof(val), optlen);
 }
 
@@ -324,8 +336,9 @@ static int sc_sock_setsockopt(struct socket *sock, int level, int optname,
 {
 	const struct sc_sock_consumer_ops *ops = READ_ONCE(g_ops);
 
-	if (ops && ops->setsockopt)
+	if (ops && ops->setsockopt) {
 		return ops->setsockopt(sock, level, optname, optval, optlen);
+	}
 	return -ENOPROTOOPT;
 }
 
@@ -334,8 +347,9 @@ static int sc_sock_ioctl(struct socket *sock, unsigned int cmd,
 {
 	const struct sc_sock_consumer_ops *ops = READ_ONCE(g_ops);
 
-	if (ops && ops->ioctl)
+	if (ops && ops->ioctl) {
 		return ops->ioctl(sock, cmd, arg);
+	}
 	return -ENOTTY;
 }
 
@@ -345,12 +359,14 @@ static __poll_t sc_sock_poll(struct file *file, struct socket *sock,
 	struct sock *sk = sock ? READ_ONCE(sock->sk) : NULL;
 	__poll_t mask = 0;
 
-	if (!sk)
+	if (!sk) {
 		return EPOLLERR;
+	}
 
 	poll_wait(file, sk_sleep(sk), wait);
-	if (!skb_queue_empty(&sk->sk_receive_queue))
+	if (!skb_queue_empty(&sk->sk_receive_queue)) {
 		mask |= EPOLLIN | EPOLLRDNORM;
+	}
 	return mask;
 }
 
@@ -405,8 +421,9 @@ static int sc_sock_mmap(struct file *file, struct socket *sock,
 {
 	const struct sc_sock_consumer_ops *ops = READ_ONCE(g_ops);
 
-	if (ops && ops->mmap)
+	if (ops && ops->mmap) {
 		return ops->mmap(file, sock, vma);
+	}
 	return -EOPNOTSUPP;
 }
 
@@ -485,8 +502,9 @@ void sc_sock_exit(void)
 
 	mutex_lock(&sc_sock_init_lock);
 	fam = READ_ONCE(sc_sock_family_nr);
-	if (fam < 0)
+	if (fam < 0) {
 		goto out;
+	}
 
 	WRITE_ONCE(sc_sock_exiting, true);
 	smp_mb();
@@ -516,8 +534,9 @@ void *sc_sock_priv(struct socket *sock)
 	struct sock *sk = sock ? READ_ONCE(sock->sk) : NULL;
 	struct sc_sock *ss;
 
-	if (!sk)
+	if (!sk) {
 		return NULL;
+	}
 	ss = (struct sc_sock *)sk;
 	return READ_ONCE(ss->priv);
 }
@@ -527,8 +546,9 @@ int sc_sock_set_priv(struct socket *sock, void *priv)
 	struct sock *sk = sock ? READ_ONCE(sock->sk) : NULL;
 	struct sc_sock *ss;
 
-	if (!sk)
+	if (!sk) {
 		return -EINVAL;
+	}
 	ss = (struct sc_sock *)sk;
 	WRITE_ONCE(ss->priv, priv);
 	return 0;

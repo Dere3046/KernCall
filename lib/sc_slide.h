@@ -8,6 +8,8 @@
 
 #include <linux/types.h>
 
+#define SC_SLIDE_ALIGN_MASK (~0xFFFULL)
+
 extern unsigned int sc_slide_buf[];
 
 struct sc_slide_win {

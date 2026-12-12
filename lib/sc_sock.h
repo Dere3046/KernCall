@@ -14,6 +14,7 @@
 #define SC_SOCK_OPT_HELLO 0x1000
 #define SC_SOCK_OPT_FAMILY 0x1001
 #define SC_SOCK_EVENT_MAX 4096
+#define SC_SOCK_QUEUE_MAX 1024
 
 struct socket;
 struct msghdr;

@@ -33,6 +33,7 @@ struct hk_write;
 #define SC_FD_PERM_MAX 16
 #define SC_BATCH_MAX 16
 #define SC_BATCH_ARGS 4
+#define SC_NONCE_MULT 0x9E3779B97F4A7C15ULL
 
 struct file;
 struct pt_regs;

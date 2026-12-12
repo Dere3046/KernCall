@@ -14,10 +14,12 @@ unsigned int sc_slide_buf[SC_SLIDE_BUF_WORDS];
 int sc_slide_init(struct sc_slide_win *w, unsigned long pos,
 		  unsigned int chunksz, unsigned int margin)
 {
-	if (!w || !chunksz || (u64)chunksz + margin > sizeof(sc_slide_buf))
+	if (!w || !chunksz || (u64)chunksz + margin > sizeof(sc_slide_buf)) {
 		return -1;
-	if (sc_safe_read(sc_slide_buf, (void *)pos, (size_t)chunksz + margin))
+	}
+	if (sc_safe_read(sc_slide_buf, (void *)pos, (size_t)chunksz + margin)) {
 		return -1;
+	}
 
 	w->chunksz = chunksz;
 	w->margin = margin;
@@ -31,8 +33,9 @@ int sc_slide_advance(struct sc_slide_win *w, unsigned int n)
 	u64 next_off;
 
 	if (!w || !w->chunksz ||
-	    (u64)w->chunksz + w->margin > sizeof(sc_slide_buf))
+	    (u64)w->chunksz + w->margin > sizeof(sc_slide_buf)) {
 		return -1;
+	}
 
 	next_off = (u64)w->off + n;
 	if (next_off >= w->chunksz) {
@@ -40,15 +43,19 @@ int sc_slide_advance(struct sc_slide_win *w, unsigned int n)
 		unsigned long new_addr;
 		u64 rel_off;
 
-		if (cursor < (u64)w->addr || cursor < w->margin)
+		if (cursor < (u64)w->addr || cursor < w->margin) {
 			return -1;
-		new_addr = (unsigned long)((cursor - w->margin) & ~0xFFFULL);
+		}
+		new_addr = (unsigned long)((cursor - w->margin) &
+					   SC_SLIDE_ALIGN_MASK);
 		rel_off = cursor - new_addr;
-		if (rel_off >= (u64)w->chunksz + w->margin)
+		if (rel_off >= (u64)w->chunksz + w->margin) {
 			return -1;
+		}
 		if (sc_safe_read(sc_slide_buf, (void *)new_addr,
-				 (size_t)w->chunksz + w->margin))
+				 (size_t)w->chunksz + w->margin)) {
 			return -1;
+		}
 		w->addr = new_addr;
 		w->off = (unsigned int)rel_off;
 	} else {
