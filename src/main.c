@@ -39,7 +39,7 @@ module_param(no_patch, int, 0);
 static int tp_hook_init;
 module_param(tp_hook_init, int, 0);
 
-static unsigned long __nocfi kr_name_to_addr(const char *name)
+static __nocfi noinline unsigned long kr_name_to_addr(const char *name)
 {
 	if (kallrecon_klp)
 		return kallrecon_klp(name);
@@ -116,10 +116,12 @@ static int demo_pgd_off(u32 *out)
 #define SC_TEST_REINIT       0x2019
 #define SC_TEST_SOCK_EVENT   0x2020
 
+#ifdef CONFIG_KERNSC_PATCH
 static long test_handler(const struct pt_regs *regs)
 {
 	return 0xDEADBEEF;
 }
+#endif
 
 #ifdef CONFIG_KERNSC_TP
 static atomic_t tp_enter_count = ATOMIC_INIT(0);
@@ -156,7 +158,7 @@ static int demo_find_slot(void)
 	ni_cfi = kr_name_to_addr("__arm64_sys_ni_syscall.cfi_jt");
 	if (!sct || !ni)
 		return -1;
-	for (i = 0; i < 512; i++) {
+	for (i = 0; i < __NR_syscalls; i++) {
 		if (copy_from_kernel_nofault(&v, &sct[i], sizeof(v)))
 			continue;
 		if (v == ni || (ni_cfi && v == ni_cfi)) {
@@ -241,9 +243,11 @@ static long demo_dispatch(long cmd, const struct pt_regs *regs, void *priv)
 #endif
 	case SC_TEST_REINIT:
 		return sc_init(&g_cfg);
+#ifdef CONFIG_KERNSC_SOCK
 	case SC_TEST_SOCK_EVENT:
 		return sc_sock_send_event("kerncall-sock-event",
 					  sizeof("kerncall-sock-event") - 1);
+#endif
 	default:
 		return -ENOSYS;
 	}
