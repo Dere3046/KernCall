@@ -42,6 +42,11 @@ kerncall-y += lib/sc_sock.o
 ccflags-y += -DCONFIG_KERNSC_DISCOVER -DCONFIG_KERNSC_PATCH -DCONFIG_KERNSC_TP -DCONFIG_KERNSC_REDIR -DCONFIG_KERNSC_SOCK
 endif
 
+ifeq ($(KERNSC_SIDE_EXP),1)
+kerncall-y += lib/sc_side.o
+ccflags-y += -DCONFIG_KERNSC_SIDE_EXP
+endif
+
 $(obj)/%.o: $(src)/%.c $(recordmcount_source) FORCE
 	$(call if_changed_rule,cc_o_c)
 	$(call cmd,force_checksrc)

@@ -14,6 +14,10 @@
 
 #include "sc.h"
 #include "sc_sock.h"
+#ifdef CONFIG_KERNSC_SIDE_EXP
+#include <linux/uaccess.h>
+#include "sc_side.h"
+#endif
 
 extern unsigned long (*kallrecon_klp)(const char *name);
 extern void find_kallsyms_base(void);
@@ -38,6 +42,11 @@ module_param(no_patch, int, 0);
 
 static int tp_hook_init;
 module_param(tp_hook_init, int, 0);
+
+#ifdef CONFIG_KERNSC_SIDE_EXP
+static unsigned int side_mask = SC_SIDE_F_ALL;
+module_param(side_mask, uint, 0);
+#endif
 
 static __nocfi noinline unsigned long kr_name_to_addr(const char *name)
 {
@@ -115,6 +124,15 @@ static int demo_pgd_off(u32 *out)
 #define SC_TEST_TP_UNCHAN    0x2018
 #define SC_TEST_REINIT       0x2019
 #define SC_TEST_SOCK_EVENT   0x2020
+#ifdef CONFIG_KERNSC_SIDE_EXP
+#define SC_TEST_SIDE_STATS          0x2100
+#define SC_TEST_SIDE_TIME_RESET     0x2101
+#define SC_TEST_SIDE_CACHE_BIND     0x2102
+#define SC_TEST_SIDE_CACHE_UNBIND   0x2103
+#define SC_TEST_SIDE_CACHE_TX       0x2104
+#define SC_TEST_SIDE_CACHE_RX_PREP  0x2105
+#define SC_TEST_SIDE_CACHE_RX_SAMPLE 0x2106
+#endif
 
 #ifdef CONFIG_KERNSC_PATCH
 static long test_handler(const struct pt_regs *regs)
@@ -248,6 +266,41 @@ static long demo_dispatch(long cmd, const struct pt_regs *regs, void *priv)
 		return sc_sock_send_event("kerncall-sock-event",
 					  sizeof("kerncall-sock-event") - 1);
 #endif
+#ifdef CONFIG_KERNSC_SIDE_EXP
+	case SC_TEST_SIDE_STATS: {
+		struct sc_side_stats st;
+
+		sc_side_get_stats(&st);
+		if (copy_to_user((void __user *)regs->regs[2], &st,
+				 sizeof(st))) {
+			return -EFAULT;
+		}
+		return 0;
+	}
+	case SC_TEST_SIDE_TIME_RESET:
+		sc_side_time_reset(task_tgid_nr(current));
+		return 0;
+	case SC_TEST_SIDE_CACHE_BIND:
+		return sc_side_cache_bind(regs->regs[2]);
+	case SC_TEST_SIDE_CACHE_UNBIND:
+		sc_side_cache_unbind();
+		return 0;
+	case SC_TEST_SIDE_CACHE_TX:
+		return sc_side_cache_tx((u16)regs->regs[2]);
+	case SC_TEST_SIDE_CACHE_RX_PREP:
+		return sc_side_cache_rx_prepare();
+	case SC_TEST_SIDE_CACHE_RX_SAMPLE: {
+		u16 bits = 0;
+		int sret;
+
+		sret = sc_side_cache_rx_sample((u32)regs->regs[2], &bits,
+					       NULL, NULL);
+		if (sret) {
+			return sret;
+		}
+		return (long)bits;
+	}
+#endif
 	default:
 		return -ENOSYS;
 	}
@@ -304,6 +357,24 @@ static int __init kerncall_init(void)
 		pr_warn("[kerncall] sc_sock init failed %d\n", ret);
 #endif
 
+#ifdef CONFIG_KERNSC_SIDE_EXP
+	{
+		struct sc_side_cfg scfg = {
+			.mask = side_mask,
+		};
+
+		ret = sc_side_init(&scfg);
+		if (ret) {
+			pr_warn("[kerncall] sc_side init failed %d\n", ret);
+#ifdef CONFIG_KERNSC_SOCK
+			sc_sock_exit();
+#endif
+			sc_exit();
+			return ret;
+		}
+	}
+#endif
+
 	pr_info("[kerncall] loaded slot=%d tp=%d sock_family=%d\n",
 		sc_get_slot(),
 #ifdef CONFIG_KERNSC_TP
@@ -322,6 +393,9 @@ static int __init kerncall_init(void)
 
 static void __exit kerncall_exit(void)
 {
+#ifdef CONFIG_KERNSC_SIDE_EXP
+	sc_side_exit();
+#endif
 #ifdef CONFIG_KERNSC_SOCK
 	sc_sock_exit();
 #endif
