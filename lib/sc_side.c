@@ -753,6 +753,37 @@ void sc_side_get_stats(struct sc_side_stats *out)
 	mutex_unlock(&g_cache_lock);
 }
 
+static bool side_is_pad(u32 insn)
+{
+	return (insn & 0xFFFFFF3FU) == 0xD503241FU ||
+	       insn == 0xD503233FU || insn == 0xD503237FU;
+}
+
+static int side_install_kprobe(struct hk_kprobe *kp, const char *sym,
+			       kprobe_pre_handler_t pre)
+{
+	unsigned long addr;
+	u32 insn;
+	int i;
+
+	addr = hk_resolve(sym);
+	if (!addr) {
+		return -ENOENT;
+	}
+	for (i = 0; i < 4; i++) {
+		insn = 0;
+		if (sc_safe_read(&insn, (const void *)addr, sizeof(insn))) {
+			return -EFAULT;
+		}
+		if (!side_is_pad(insn)) {
+			memset(kp, 0, sizeof(*kp));
+			return hk_kprobe_install_at(kp, addr, pre);
+		}
+		addr += sizeof(insn);
+	}
+	return -EOPNOTSUPP;
+}
+
 int sc_side_init(const struct sc_side_cfg *cfg)
 {
 	int ret;
@@ -766,24 +797,24 @@ int sc_side_init(const struct sc_side_cfg *cfg)
 	g_side_cfg = *cfg;
 
 	if (cfg->mask & SC_SIDE_F_PF) {
-		ret = hk_kprobe_install(&g_kp_pf, "arm64_force_sig_fault",
-					pf_pre_handler);
+		ret = side_install_kprobe(&g_kp_pf, "arm64_force_sig_fault",
+					  pf_pre_handler);
 		if (ret) {
 			goto err_rollback;
 		}
 		g_pf_armed = true;
 	}
 	if (cfg->mask & SC_SIDE_F_META) {
-		ret = hk_kprobe_install(&g_kp_meta, "__set_task_comm",
-					meta_pre_handler);
+		ret = side_install_kprobe(&g_kp_meta, "__set_task_comm",
+					  meta_pre_handler);
 		if (ret) {
 			goto err_rollback;
 		}
 		g_meta_armed = true;
 	}
 	if (cfg->mask & SC_SIDE_F_TIME) {
-		ret = hk_kprobe_install(&g_kp_time, "__arm64_sys_getpid",
-					time_pre_handler);
+		ret = side_install_kprobe(&g_kp_time, "__arm64_sys_getpid",
+					  time_pre_handler);
 		if (ret) {
 			goto err_rollback;
 		}
